@@ -15,6 +15,11 @@ class CAR(Platforms):
     CarSpecs(mass=2100., wheelbase=2.959, steerRatio=15.0),
     dbc_dict('tesla_powertrain', 'tesla_radar_bosch_generated', chassis_dbc='tesla_can')
   )
+  TESLA_MODEL_S_PREAP = PlatformConfig(
+    [CarDocs("Tesla Model S Pre-AP", "2012-14")],
+    CarSpecs(mass=2100., wheelbase=2.960, steerRatio=15.0),
+    dbc_dict('tesla_preap', 'tesla_radar_bosch_generated', chassis_dbc='tesla_preap')
+  )
   TESLA_AP2_MODELS = PlatformConfig(
     [CarDocs("Tesla AP2 Model S", "All")],
     TESLA_AP1_MODELS.specs,

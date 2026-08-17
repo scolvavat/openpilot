@@ -10,6 +10,9 @@ class RadarInterface(RadarInterfaceBase):
     super().__init__(CP)
     self.CP = CP
 
+    if CP.radarUnavailable:
+      return
+
     if CP.carFingerprint == CAR.TESLA_MODELS_RAVEN:
       messages = [('RadarStatus', 16)]
       self.num_points = 40

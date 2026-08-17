@@ -19,12 +19,8 @@ from openpilot.frogpilot.system.frogpilot_tracking import FrogPilotTracking
 ASSET_CHECK_RATE = (1 / DT_MDL)
 
 def assets_checks(model_manager, theme_manager, frogpilot_toggles):
-  if params_memory.get_bool(MODEL_DOWNLOAD_ALL_PARAM):
-    run_thread_with_lock("download_all_models", model_manager.download_all_models)
-  else:
-    model_to_download = params_memory.get(MODEL_DOWNLOAD_PARAM, encoding="utf-8")
-    if model_to_download:
-      run_thread_with_lock("download_model", model_manager.download_model, (model_to_download,))
+  params_memory.remove(MODEL_DOWNLOAD_ALL_PARAM)
+  params_memory.remove(MODEL_DOWNLOAD_PARAM)
 
   if params_memory.get_bool("FlashPanda"):
     run_thread_with_lock("flash_panda", flash_panda)
@@ -40,6 +36,9 @@ def assets_checks(model_manager, theme_manager, frogpilot_toggles):
       run_thread_with_lock("download_theme", theme_manager.download_theme, (asset_type, asset_to_download, asset_param, frogpilot_toggles))
 
 def update_checks(model_manager, now, theme_manager, frogpilot_toggles, boot_run=False):
+  print("FrogPilot online update checks disabled by local offline patch")
+  return
+
   while not (is_url_pingable("https://github.com") or is_url_pingable("https://gitlab.com")):
     time.sleep(60)
 

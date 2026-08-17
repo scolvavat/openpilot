@@ -206,6 +206,9 @@ def setup_frogpilot(build_metadata):
   register_device(build_metadata)
 
 def register_device(build_metadata):
+  print("Device registration disabled by local offline patch")
+  return
+
   def valid_api_token(api_token):
     return isinstance(api_token, str) and re.fullmatch(r"fp_live\.[A-Za-z0-9_-]{43,}", api_token) is not None
 

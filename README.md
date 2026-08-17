@@ -1,3 +1,16 @@
+# FrogPilot Tesla Model S Pre-AP
+
+This branch is an experimental FrogPilot port for one validated 2014 North
+American Tesla Model S built before Autopilot hardware. It provides lateral
+steering with custom cruise-stalk controls, does not require radar or a comma
+pedal, disables comma cloud communication, and preserves FrogPilot's local web
+UI and Tailscale support.
+
+Read [the Tesla pre-AP installation, controls, compatibility, and safety
+guide](TESLA_PREAP.md) before installing or driving this build.
+
+---
+
 <div align="center" style="text-align: center;">
 
 <h1>openpilot</h1>

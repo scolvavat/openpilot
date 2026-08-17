@@ -29,6 +29,17 @@ class TeslaCAN:
     values["DAS_steeringControlChecksum"] = self.checksum(0x488, data[:3])
     return self.packer.make_can_msg("DAS_steeringControl", CANBUS.chassis, values)
 
+  def create_epas_control(self, counter, mode):
+    values = {
+      "EPB_epasEACAllow": mode,
+      "EPB_epasControlCounter": counter,
+      "EPB_epasControlChecksum": 0,
+    }
+
+    data = self.packer.make_can_msg("EPB_epasControl", CANBUS.chassis, values)[2]
+    values["EPB_epasControlChecksum"] = self.checksum(0x214, data[:2])
+    return self.packer.make_can_msg("EPB_epasControl", CANBUS.chassis, values)
+
   def create_action_request(self, msg_stw_actn_req, cancel, bus, counter):
     # We copy this whole message when spamming cancel
     values = {s: msg_stw_actn_req[s] for s in [

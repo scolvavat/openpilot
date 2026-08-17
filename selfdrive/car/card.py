@@ -15,6 +15,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.pandad import can_list_to_can_capnp
 from openpilot.selfdrive.car.car_helpers import get_car, get_one_can
 from openpilot.selfdrive.car.interfaces import CarInterfaceBase
+from openpilot.selfdrive.car.tesla.preap_engagement import TESLA_MODEL_S_PREAP, enforce_preap_stalk_only
 from openpilot.selfdrive.controls.lib.events import Events
 
 from openpilot.frogpilot.common.frogpilot_variables import get_frogpilot_toggles, update_frogpilot_toggles
@@ -105,6 +106,7 @@ class Car:
     self.frogpilot_card = FrogPilotCard(self)
 
     self.frogpilot_toggles = get_frogpilot_toggles()
+    enforce_preap_stalk_only(self.CP, self.frogpilot_toggles)
 
     if self.frogpilot_toggles.always_on_lateral:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL
@@ -150,9 +152,12 @@ class Car:
 
     self.events.add_from_msg(CS.events)
 
-    # Disable on rising edge of accelerator or brake. Also disable on brake when speed > 0
+    disable_on_brake = self.CP.carFingerprint != TESLA_MODEL_S_PREAP
+
+    # Pre-AP Tesla retains lateral control on brake; its stalk FSM separately
+    # cancels stock cruise while Panda keeps brake as an engagement interlock.
     if (CS.gasPressed and not self.CS_prev.gasPressed and self.disengage_on_accelerator) or \
-      (CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill)) or \
+      (disable_on_brake and CS.brakePressed and (not self.CS_prev.brakePressed or not CS.standstill)) or \
       (CS.regenBraking and (not self.CS_prev.regenBraking or not CS.standstill)):
       self.events.add(EventName.pedalPressed)
 
@@ -229,6 +234,7 @@ class Car:
       # Update FrogPilot variables
       if self.sm['frogpilotPlan'].togglesUpdated:
         self.frogpilot_toggles = get_frogpilot_toggles()
+        enforce_preap_stalk_only(self.CP, self.frogpilot_toggles)
 
 def main():
   config_realtime_process(4, Priority.CTRL_HIGH)

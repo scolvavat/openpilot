@@ -9,6 +9,7 @@ from openpilot.frogpilot.common.frogpilot_utilities import use_konik_server
 
 API_HOST = os.getenv('API_HOST', 'https://api.commadotai.com')
 KONIK_API_HOST = os.getenv('API_HOST', 'https://api.konik.ai')
+COMMA_API_DISABLED = True
 
 KEYS = {"id_rsa": "RS256",
         "id_ecdsa": "ES256"}
@@ -43,6 +44,9 @@ class Api:
 
 
 def api_get(endpoint, method='GET', timeout=None, access_token=None, **params):
+  if COMMA_API_DISABLED:
+    raise RuntimeError("comma API access is disabled for this FrogPilot build")
+
   headers = {}
   if access_token is not None:
     headers['Authorization'] = "JWT " + access_token

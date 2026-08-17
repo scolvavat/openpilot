@@ -26,6 +26,12 @@ def is_registered_device() -> bool:
 
 def register(show_spinner=False, register_konik=False) -> str | None:
   params = Params()
+  dongle_id = params.get("DongleId", encoding='utf8') or UNREGISTERED_DONGLE_ID
+  if not register_konik and dongle_id != params.get("KonikDongleId", encoding="utf8"):
+    params.put("DongleId", dongle_id)
+    params.put("StockDongleId", dongle_id)
+  cloudlog.warning("comma device registration disabled by local offline patch")
+  return dongle_id
 
   IMEI = params.get("IMEI", encoding='utf8')
   HardwareSerial = params.get("HardwareSerial", encoding='utf8')

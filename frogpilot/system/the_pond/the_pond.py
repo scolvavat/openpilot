@@ -58,8 +58,22 @@ _CMD_TIMEOUT = 60
 _TMUX_STREAM_MAX_SECONDS = 3600
 
 def _run_cmd(cmd, ok, fail, **kw):
-  kw.setdefault("timeout", _CMD_TIMEOUT)
-  return run_cmd(cmd, ok, fail, **kw)
+  timeout = kw.pop("timeout", _CMD_TIMEOUT)
+  if kw:
+    return run_cmd(cmd, ok, fail, **kw)
+
+  try:
+    result = subprocess.run(cmd, capture_output=True, check=True, text=True, timeout=timeout)
+    print(ok)
+    return result.stdout.strip()
+  except subprocess.CalledProcessError as exception:
+    print(f"Command failed with error: {exception.stderr}")
+    print(fail)
+    return None
+  except Exception as exception:
+    print(f"Unexpected error occurred: {exception}")
+    print(fail)
+    return None
 
 _CSP = (
   "default-src 'self'; "

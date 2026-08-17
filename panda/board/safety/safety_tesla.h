@@ -20,9 +20,11 @@ const LongitudinalLimits TESLA_LONG_LIMITS = {
 const int TESLA_FLAG_POWERTRAIN = 1;
 const int TESLA_FLAG_LONGITUDINAL_CONTROL = 2;
 const int TESLA_FLAG_RAVEN = 4;
+const int TESLA_FLAG_PREAP = 8;
 
 const CanMsg TESLA_TX_MSGS[] = {
   {0x488, 0, 4},  // DAS_steeringControl
+  {0x214, 0, 3},  // EPB_epasControl
   {0x45, 0, 8},   // STW_ACTN_RQ
   {0x45, 2, 8},   // STW_ACTN_RQ
   {0x2b9, 0, 8},  // DAS_control
@@ -40,6 +42,17 @@ RxCheck tesla_rx_checks[] = {
   {.msg = {{0x20a, 0, 8, .frequency = 50U}, { 0 }, { 0 }}},   // BrakeMessage
   {.msg = {{0x368, 0, 8, .frequency = 10U}, { 0 }, { 0 }}},   // DI_state
   {.msg = {{0x318, 0, 8, .frequency = 10U}, { 0 }, { 0 }}},   // GTW_carState
+};
+
+RxCheck tesla_preap_rx_checks[] = {
+  {.msg = {{0x370, 0, 8, .frequency = 25U}, { 0 }, { 0 }}},   // EPAS_sysStatus
+  {.msg = {{0x108, 0, 8, .frequency = 100U}, { 0 }, { 0 }}},  // DI_torque1
+  {.msg = {{0x118, 0, 6, .frequency = 100U}, { 0 }, { 0 }}},  // DI_torque2
+  {.msg = {{0x20a, 0, 8, .frequency = 50U}, { 0 }, { 0 }}},   // BrakeMessage
+  {.msg = {{0x368, 0, 8, .frequency = 10U}, { 0 }, { 0 }}},   // DI_state
+  {.msg = {{0x318, 0, 8, .frequency = 10U}, { 0 }, { 0 }}},   // GTW_carState
+  {.msg = {{0x45, 0, 8, .frequency = 10U}, { 0 }, { 0 }}},    // STW_ACTN_RQ
+  {.msg = {{0x155, 0, 8, .frequency = 50U}, { 0 }, { 0 }}},   // ESP_B
 };
 
 RxCheck tesla_raven_rx_checks[] = {
@@ -63,6 +76,18 @@ RxCheck tesla_pt_rx_checks[] = {
 bool tesla_longitudinal = false;
 bool tesla_powertrain = false;  // Are we the second panda intercepting the powertrain bus?
 bool tesla_raven = false;
+bool tesla_preap = false;
+int tesla_preap_gear = -1;
+bool tesla_preap_gear_seen = false;
+bool tesla_preap_doors_open = false;
+bool tesla_preap_doors_seen = false;
+bool tesla_preap_stalk_ready = false;
+bool tesla_preap_spoof_cancel_pending = false;
+uint8_t tesla_preap_spoof_cancel_counter = 0U;
+uint8_t tesla_preap_spoof_cancel_crc = 0U;
+uint32_t tesla_preap_spoof_cancel_ts = 0U;
+bool tesla_preap_epas_inactive_timer_running = false;
+uint32_t tesla_preap_epas_inactive_ts = 0U;
 
 bool tesla_stock_aeb = false;
 
@@ -76,11 +101,38 @@ static void tesla_rx_hook(const CANPacket_t *to_push) {
       // Store it 1/10 deg to match steering request
       int angle_meas_new = (((GET_BYTE(to_push, 4) & 0x3FU) << 8) | GET_BYTE(to_push, 5)) - 8192U;
       update_sample(&angle_meas, angle_meas_new);
+
+      if (tesla_preap) {
+        int hands_on_level = GET_BYTE(to_push, 4) >> 6;
+        int eac_status = GET_BYTE(to_push, 6) >> 5;
+        int eac_error_code = GET_BYTE(to_push, 2) >> 4;
+        bool epas_rejecting = (eac_status == 0) && (eac_error_code >= 6) && (eac_error_code <= 9);
+        if ((hands_on_level >= 3) || epas_rejecting) {
+          pcm_cruise_check(false);
+          tesla_preap_epas_inactive_timer_running = false;
+        } else if (controls_allowed && ((eac_status == 2) || brake_pressed || !vehicle_moving)) {
+          tesla_preap_epas_inactive_timer_running = false;
+        } else if (controls_allowed) {
+          if (!tesla_preap_epas_inactive_timer_running) {
+            tesla_preap_epas_inactive_ts = microsecond_timer_get();
+            tesla_preap_epas_inactive_timer_running = true;
+          } else if (get_ts_elapsed(microsecond_timer_get(), tesla_preap_epas_inactive_ts) >= 750000U) {
+            pcm_cruise_check(false);
+            tesla_preap_epas_inactive_timer_running = false;
+          }
+        } else {
+          tesla_preap_epas_inactive_timer_running = false;
+        }
+      }
     }
   }
 
   if(bus == 0) {
-    if(addr == (tesla_powertrain ? 0x116 : 0x118)) {
+    if(tesla_preap && (addr == 0x155)) {
+      float speed = (((GET_BYTE(to_push, 5) << 8) | GET_BYTE(to_push, 6)) * 0.01) / 3.6;
+      vehicle_moving = speed > (0.5 / 3.6);
+      UPDATE_VEHICLE_SPEED(speed);
+    } else if(addr == (tesla_powertrain ? 0x116 : 0x118)) {
       // Vehicle speed: ((0.05 * val) - 25) * MPH_TO_MPS
       float speed = (((((GET_BYTE(to_push, 3) & 0x0FU) << 8) | (GET_BYTE(to_push, 2))) * 0.05) - 25) * 0.447;
       vehicle_moving = ABS(speed) > 0.1;
@@ -113,7 +165,61 @@ static void tesla_rx_hook(const CANPacket_t *to_push) {
                             (cruise_state == 4) ||  // OVERRIDE
                             (cruise_state == 6) ||  // PRE_FAULT
                             (cruise_state == 7);    // PRE_CANCEL
-      pcm_cruise_check(cruise_engaged);
+      if (!tesla_preap) {
+        pcm_cruise_check(cruise_engaged);
+      }
+    }
+
+    if (tesla_preap && (addr == 0x118)) {
+      tesla_preap_gear = (GET_BYTE(to_push, 1) >> 4) & 0x07;
+      tesla_preap_gear_seen = true;
+      if (tesla_preap_gear != 4) {
+        pcm_cruise_check(false);
+        tesla_preap_epas_inactive_timer_running = false;
+      }
+    }
+
+    if (tesla_preap && (addr == 0x318)) {
+      int d_fl = (GET_BYTE(to_push, 1) >> 4) & 0x03;
+      int d_fr = (GET_BYTE(to_push, 1) >> 6) & 0x03;
+      int d_rl = (GET_BYTE(to_push, 2) >> 6) & 0x03;
+      int d_rr = (GET_BYTE(to_push, 3) >> 5) & 0x03;
+      int d_ft = (GET_BYTE(to_push, 6) >> 2) & 0x03;
+      int d_tr = (GET_BYTE(to_push, 5) >> 6) & 0x03;
+      tesla_preap_doors_open = (d_fl == 1) || (d_fr == 1) || (d_rl == 1) ||
+                                (d_rr == 1) || (d_ft == 1) || (d_tr == 1);
+      tesla_preap_doors_seen = true;
+      if (tesla_preap_doors_open) {
+        pcm_cruise_check(false);
+        tesla_preap_epas_inactive_timer_running = false;
+      }
+    }
+
+    if (tesla_preap && (addr == 0x45)) {
+      int lever = GET_BYTE(to_push, 0) & 0x3F;
+      if (lever == 0) {
+        tesla_preap_stalk_ready = true;
+      } else if (lever == 2) {
+        if (tesla_preap_stalk_ready && tesla_preap_gear_seen && tesla_preap_doors_seen &&
+            (tesla_preap_gear == 4) && !tesla_preap_doors_open && !brake_pressed) {
+          pcm_cruise_check(true);
+          tesla_preap_epas_inactive_ts = microsecond_timer_get();
+          tesla_preap_epas_inactive_timer_running = true;
+        }
+      } else if (lever == 1) {
+        uint8_t counter = (GET_BYTE(to_push, 6) >> 4) & 0x0F;
+        uint8_t crc = GET_BYTE(to_push, 7);
+        bool spoof_echo = tesla_preap_spoof_cancel_pending &&
+                          (counter == tesla_preap_spoof_cancel_counter) &&
+                          (crc == tesla_preap_spoof_cancel_crc) &&
+                          (get_ts_elapsed(microsecond_timer_get(), tesla_preap_spoof_cancel_ts) <= 100000U);
+        if (spoof_echo) {
+          tesla_preap_spoof_cancel_pending = false;
+        } else {
+          pcm_cruise_check(false);
+          tesla_preap_epas_inactive_timer_running = false;
+        }
+      }
     }
   }
 
@@ -125,12 +231,20 @@ static void tesla_rx_hook(const CANPacket_t *to_push) {
     }
   }
 
-  if (tesla_powertrain) {
+  if (tesla_preap) {
+    // Brake cancels stock cruise but does not revoke an existing lateral
+    // authorization. It still blocks a new stalk engagement above.
+    bool preap_brake_pressed = brake_pressed;
+    brake_pressed = false;
+    generic_rx_checks(false);
+    brake_pressed = preap_brake_pressed;
+    brake_pressed_prev = preap_brake_pressed;
+  } else if (tesla_powertrain) {
     // 0x2bf: DAS_control should not be received on bus 0
     generic_rx_checks((addr == 0x2bf) && (bus == 0));
   } else {
     // 0x488: DAS_steeringControl should not be received on bus 0
-    generic_rx_checks((addr == 0x488) && (bus == 0));
+    generic_rx_checks(!tesla_preap && (addr == 0x488) && (bus == 0));
   }
 
 }
@@ -159,6 +273,18 @@ static bool tesla_tx_hook(const CANPacket_t *to_send) {
     // No button other than cancel can be sent by us
     int control_lever_status = (GET_BYTE(to_send, 0) & 0x3FU);
     if (control_lever_status != 1) {
+      violation = true;
+    } else if (tesla_preap) {
+      tesla_preap_spoof_cancel_counter = (GET_BYTE(to_send, 6) >> 4) & 0x0F;
+      tesla_preap_spoof_cancel_crc = GET_BYTE(to_send, 7);
+      tesla_preap_spoof_cancel_ts = microsecond_timer_get();
+      tesla_preap_spoof_cancel_pending = true;
+    }
+  }
+
+  if (tesla_preap && (addr == 0x214)) {
+    int epas_control_type = GET_BYTE(to_send, 0) & 0x07;
+    if (epas_control_type > 1) {
       violation = true;
     }
   }
@@ -197,6 +323,10 @@ static bool tesla_tx_hook(const CANPacket_t *to_send) {
 static int tesla_fwd_hook(int bus_num, int addr) {
   int bus_fwd = -1;
 
+  if (tesla_preap) {
+    return bus_fwd;
+  }
+
   if(bus_num == 0) {
     // Chassis/PT to autopilot
     bus_fwd = 2;
@@ -227,12 +357,23 @@ static safety_config tesla_init(uint16_t param) {
   tesla_powertrain = GET_FLAG(param, TESLA_FLAG_POWERTRAIN);
   tesla_longitudinal = GET_FLAG(param, TESLA_FLAG_LONGITUDINAL_CONTROL);
   tesla_raven = GET_FLAG(param, TESLA_FLAG_RAVEN);
+  tesla_preap = GET_FLAG(param, TESLA_FLAG_PREAP);
+
+  tesla_preap_gear = -1;
+  tesla_preap_gear_seen = false;
+  tesla_preap_doors_open = false;
+  tesla_preap_doors_seen = false;
+  tesla_preap_stalk_ready = false;
+  tesla_preap_spoof_cancel_pending = false;
+  tesla_preap_epas_inactive_timer_running = false;
 
   tesla_stock_aeb = false;
 
   safety_config ret;
   if (tesla_powertrain) {
     ret = BUILD_SAFETY_CFG(tesla_pt_rx_checks, TESLA_PT_TX_MSGS);
+  } else if (tesla_preap) {
+    ret = BUILD_SAFETY_CFG(tesla_preap_rx_checks, TESLA_TX_MSGS);
   } else if (tesla_raven) {
     ret = BUILD_SAFETY_CFG(tesla_raven_rx_checks, TESLA_TX_MSGS);
   } else {

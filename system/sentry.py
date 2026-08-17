@@ -30,6 +30,10 @@ def report_tombstone(fn: str, message: str, contents: str) -> None:
 
 
 def capture_block():
+  save_exception("Blocked user from using the development branch", crash_log=False)
+  cloudlog.info("sentry capture_block suppressed: comma/FrogPilot cloud reporting disabled")
+  return
+
   with sentry_sdk.push_scope() as scope:
     sentry_sdk.capture_message("Blocked user from using the development branch", level='info')
     sentry_sdk.flush()
@@ -48,6 +52,7 @@ def capture_exception(*args, crash_log=True, **kwargs) -> None:
 
   save_exception(exc_text, crash_log)
   cloudlog.error("crash", exc_info=kwargs.get('exc_info', 1))
+  return
 
   try:
     sentry_sdk.capture_exception(*args, **kwargs)
@@ -57,6 +62,8 @@ def capture_exception(*args, crash_log=True, **kwargs) -> None:
 
 
 def set_tag(key: str, value: str) -> None:
+  return
+
   sentry_sdk.set_tag(key, value)
 
 
@@ -75,6 +82,8 @@ def save_exception(exc_text: str, crash_log) -> None:
 
 
 def init(project: SentryProject) -> bool:
+  return False
+
   build_metadata = get_build_metadata()
   # forks like to mess with this, so double check
   frogpilot_remote = "frogai" in build_metadata.openpilot.git_origin.lower()
